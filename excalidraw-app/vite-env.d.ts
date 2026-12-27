@@ -38,6 +38,14 @@ interface ImportMetaEnv {
 
   VITE_APP_GIT_SHA: string;
 
+  // self-host
+  VITE_APP_API_PROXY_TARGET: string;
+  VITE_APP_ENABLE_COLLAB: string;
+  VITE_APP_ENABLE_SHARE_LINKS: string;
+  VITE_APP_SHOW_EXCALIDRAW_PLUS: string;
+  VITE_APP_DEV_OPEN_BROWSER: string;
+  VITE_APP_USE_FONTS_CDN: string;
+
   MODE: string;
 
   DEV: string;

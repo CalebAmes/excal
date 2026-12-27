@@ -1,0 +1,144 @@
+@import "../../packages/excalidraw/css/variables.module.scss";
+
+.excalidraw {
+  .ShareLinks {
+    outline: none;
+
+    &__intro {
+      margin: 0 0 1rem;
+      color: var(--color-gray-70);
+      font-size: 0.875rem;
+      line-height: 1.5;
+    }
+
+    &__new {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+      margin-bottom: 1.25rem;
+    }
+
+    &__note {
+      margin-bottom: 1rem;
+      padding: 0.75rem 1rem;
+      border-radius: var(--border-radius-lg);
+      background: var(--color-warning);
+      color: var(--color-text-warning, #1b1b1f);
+      font-size: 0.875rem;
+    }
+
+    &__error {
+      margin-bottom: 1rem;
+      padding: 0.75rem 1rem;
+      border-radius: var(--border-radius-lg);
+      background: var(--color-danger-background);
+      color: var(--color-danger-color);
+      font-size: 0.875rem;
+    }
+
+    &__hint {
+      margin: 1.5rem 0 0.5rem;
+      color: var(--color-gray-60);
+      font-size: 0.875rem;
+      text-align: center;
+    }
+
+    &__list {
+      display: flex;
+      flex-direction: column;
+      gap: 0.75rem;
+      // many links: scroll the list, keep the buttons above in view
+      max-height: min(50vh, 26rem);
+      margin: 0 -0.5rem;
+      padding: 0.125rem 0.5rem;
+      overflow-y: auto;
+      list-style: none;
+    }
+
+    &__row {
+      display: grid;
+      grid-template-columns: 1fr auto auto;
+      grid-template-areas:
+        "access access access"
+        "url copy revoke";
+      align-items: center;
+      gap: 0.375rem 0.5rem;
+      padding: 0.75rem;
+      border: 1px solid var(--default-border-color);
+      border-radius: var(--border-radius-lg);
+    }
+
+    &__access {
+      grid-area: access;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.375rem;
+      font-size: 0.8125rem;
+      font-weight: 600;
+
+      svg {
+        width: 1rem;
+        height: 1rem;
+      }
+
+      &--edit {
+        color: var(--color-primary);
+      }
+    }
+
+    &__made {
+      margin-inline-start: 0.25rem;
+      color: var(--color-gray-60);
+      font-weight: 400;
+    }
+
+    &__url {
+      grid-area: url;
+      min-width: 0;
+      margin: 0;
+    }
+
+    &__revoke {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 2.25rem;
+      height: 2.25rem;
+      padding: 0;
+      border: 0;
+      border-radius: var(--border-radius-md);
+      background: transparent;
+      color: var(--color-gray-60);
+      cursor: pointer;
+
+      svg {
+        width: 1.125rem;
+        height: 1.125rem;
+      }
+
+      &:hover {
+        background: var(--color-danger-background);
+        color: var(--color-danger);
+      }
+    }
+
+    &__confirm {
+      grid-column: 1 / -1;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.5rem;
+      font-size: 0.875rem;
+
+      span {
+        flex: 1 1 12rem;
+      }
+    }
+  }
+
+  &.theme--dark .ShareLinks__intro,
+  &.theme--dark .ShareLinks__hint,
+  &.theme--dark .ShareLinks__revoke {
+    color: var(--color-gray-40);
+  }
+}

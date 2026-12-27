@@ -1,0 +1,67 @@
+# excal on a home server, reachable only on your tailnet, with HTTPS from a Tailscale sidecar.
+#
+# deploy/deploy.sh <tag> puts this file in ~/excal on the server, the tagged source and the web app
+# (built on the Mac that deploys, see the Dockerfile) in ~/excal/src, and serve.json in
+# ~/excal/ts-excal/config, then builds the image and starts both containers. The image below must
+# name the tag being deployed: bump it, commit, tag that commit, deploy the tag.
+#
+# There is no app password: the server runs without API_TOKEN, so Tailscale is the only lock and
+# anyone who can reach the node can read and change every board. Set API_TOKEN if you share your tailnet.
+#
+# ~/excal/.env (mode 600, never in git) holds EXCAL_URL, which deploy.sh writes, and if you like
+# TS_AUTHKEY, a Tailscale auth key for the sidecar's first start. After the first login
+# the node's identity lives in ./ts-excal/state and no key is needed. Without a key, do not use the
+# link in `docker logs ts-excal`: the sidecar gives up on it after 60 seconds and restarts with a
+# new identity, so a late approval registers a node nobody holds. Log in once with a sign-in that
+# waits instead, then start the sidecar:
+#   docker compose run --rm --entrypoint sh ts-excal -c 'tailscaled --statedir=/var/lib/tailscale
+#     --socket=/tmp/ts.sock & sleep 3; tailscale --socket=/tmp/ts.sock up --hostname=excal
+#     --accept-dns=false --timeout=0'
+#
+# The boards are in the named volume excal_data (/data/excalidraw.db and its -wal/-shm files),
+# inside Docker. Backups: server/README.md, "The database".
+name: excal
+
+services:
+  excal:
+    build:
+      context: ./src
+      args:
+        WEB: prebuilt
+    image: excalidraw-selfhost:v4
+    container_name: excal
+    environment:
+      # the live socket checks Origin against Host; this allows the public address whatever Host
+      # the proxy forwards
+      ALLOWED_ORIGINS: ${EXCAL_URL:?set EXCAL_URL, like https://excal.your-tailnet.ts.net}
+    volumes:
+      - data:/data
+    # about 40 MB in use; the cap keeps a runaway from crowding whatever else runs there
+    mem_limit: 512m
+    restart: unless-stopped
+
+  # The front door: a Tailscale node named `excal` on this compose
+  # project's network that serves HTTPS on 443 and forwards to excal:3001 (WebSockets included).
+  ts-excal:
+    image: tailscale/tailscale:latest
+    container_name: ts-excal
+    # The tailnet name comes from TS_HOSTNAME, not a container hostname: a container named excal
+    # would make "excal" resolve to the sidecar itself, and every request would 502.
+    environment:
+      - TS_AUTHKEY=${TS_AUTHKEY:-}
+      - TS_HOSTNAME=excal # -> excal.<your tailnet>.ts.net
+      - TS_STATE_DIR=/var/lib/tailscale
+      - TS_SERVE_CONFIG=/config/serve.json
+      - TS_USERSPACE=false
+    volumes:
+      - ./ts-excal/state:/var/lib/tailscale
+      - ./ts-excal/config:/config
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    cap_add:
+      - net_admin
+      - net_raw
+    restart: unless-stopped
+
+volumes:
+  data:

@@ -15,8 +15,17 @@ export default defineConfig(({ mode }) => {
   return {
     server: {
       port: Number(envVars.VITE_APP_PORT || 3000),
-      // open the browser
-      open: true,
+      // open the browser (set VITE_APP_DEV_OPEN_BROWSER=false to stop that)
+      open: envVars.VITE_APP_DEV_OPEN_BROWSER !== "false",
+      // self-host: the API server lives on its own port in development
+      proxy: {
+        // ws: the live collaboration socket (/api/live) goes through here too
+        "/api": {
+          target: envVars.VITE_APP_API_PROXY_TARGET || "http://localhost:3001",
+          ws: true,
+        },
+        "/auth": envVars.VITE_APP_API_PROXY_TARGET || "http://localhost:3001",
+      },
     },
     // We need to specify the envDir since now there are no
     //more located in parallel with the vite.config.ts file but in parent dir
@@ -25,7 +34,10 @@ export default defineConfig(({ mode }) => {
       alias: [
         {
           find: /^@excalidraw\/excalidraw$/,
-          replacement: path.resolve(__dirname, "../packages/excalidraw/index.tsx"),
+          replacement: path.resolve(
+            __dirname,
+            "../packages/excalidraw/index.tsx",
+          ),
         },
         {
           find: /^@excalidraw\/excalidraw\/(.*?)/,
@@ -89,7 +101,10 @@ export default defineConfig(({ mode }) => {
         // its static in public folder
         generateRobotsTxt: false,
       }),
-      woff2BrowserPlugin(),
+      woff2BrowserPlugin({
+        // self-host: serve fonts ourselves unless told to use the CDN
+        selfHostFonts: envVars.VITE_APP_USE_FONTS_CDN !== "true",
+      }),
       react(),
       checker({
         typescript: true,
@@ -112,6 +127,8 @@ export default defineConfig(({ mode }) => {
         },
 
         workbox: {
+          // self-host: API and login pages must always hit the server
+          navigateFallbackDenylist: [/^\/api\//, /^\/auth\//],
           // don't precache fonts, locales and separate chunks
           globIgnores: [
             "fonts.css",
@@ -170,15 +187,26 @@ export default defineConfig(({ mode }) => {
           ],
         },
         manifest: {
-          short_name: "Excalidraw",
-          name: "Excalidraw",
+          short_name: "excal",
+          name: "excal",
           description:
-            "Excalidraw is a whiteboard tool that lets you easily sketch diagrams that have a hand-drawn feel to them.",
+            "A self-hosted whiteboard for hand-drawn diagrams, built on Excalidraw.",
           icons: [
             {
               src: "android-chrome-192x192.png",
               sizes: "192x192",
               type: "image/png",
+            },
+            {
+              src: "android-chrome-512x512.png",
+              sizes: "512x512",
+              type: "image/png",
+            },
+            {
+              src: "maskable_icon_x512.png",
+              sizes: "512x512",
+              type: "image/png",
+              purpose: "maskable",
             },
             {
               src: "apple-touch-icon.png",
@@ -197,10 +225,11 @@ export default defineConfig(({ mode }) => {
             },
           ],
           start_url: "/",
-          id:"excalidraw",
+          id: "excalidraw",
           display: "standalone",
-          theme_color: "#121212",
-          background_color: "#ffffff",
+          // the icons' dark ground (packages/excalidraw/components/brandMark.ts)
+          theme_color: "#17171b",
+          background_color: "#17171b",
           file_handlers: [
             {
               action: "/",
@@ -262,6 +291,14 @@ export default defineConfig(({ mode }) => {
       }),
       createHtmlPlugin({
         minify: true,
+        inject: {
+          data: {
+            // self-host: no excalidraw.com analytics / Excalidraw+ redirect
+            enableTracking: envVars.VITE_APP_ENABLE_TRACKING === "true",
+            enablePlusRedirect:
+              envVars.VITE_APP_SHOW_EXCALIDRAW_PLUS === "true",
+          },
+        },
       }),
     ],
     publicDir: "../public",

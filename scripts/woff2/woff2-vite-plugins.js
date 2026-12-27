@@ -7,8 +7,11 @@ const OSS_FONTS_FALLBACK = "/";
  *
  * @returns {import("vite").PluginOption}
  */
-module.exports.woff2BrowserPlugin = () => {
+module.exports.woff2BrowserPlugin = (opts = {}) => {
   let isDev;
+  // self-host: with `selfHostFonts` the build serves every font from its own
+  // origin and never contacts the excalidraw.com font CDN
+  const selfHostFonts = !!opts.selfHostFonts;
 
   return {
     name: "woff2BrowserPlugin",
@@ -19,6 +22,20 @@ module.exports.woff2BrowserPlugin = () => {
     transform(code, id) {
       // using copy / replace as fonts defined in the `.css` don't have to be manually copied over (vite/rollup does this automatically),
       // but at the same time can't be easily prefixed with the `EXCALIDRAW_ASSET_PATH` only for the `excalidraw-app`
+      if (!isDev && selfHostFonts && id.endsWith("excalidraw-app/index.html")) {
+        return code.replace(
+          "<!-- PLACEHOLDER:EXCALIDRAW_APP_FONTS -->",
+          `<script>
+        window.EXCALIDRAW_ASSET_PATH = "${OSS_FONTS_FALLBACK}";
+      </script>`,
+        );
+      }
+
+      if (selfHostFonts) {
+        // fonts.css keeps its relative urls; vite copies the files itself
+        return;
+      }
+
       if (!isDev && id.endsWith("/excalidraw/fonts/fonts.css")) {
         return `/* WARN: The following content is generated during excalidraw-app build */
 

@@ -9,11 +9,16 @@
 !public/
 !packages/
 !scripts/
+!server/
 !tsconfig.json
 !yarn.lock
 
 # keep (sub)sub directories at the end to exclude from explicit included
 # e.g. ./packages/excalidraw/{dist,node_modules}
 **/build
+# a web app built beforehand, for `--build-arg WEB=prebuilt` (see Dockerfile)
+!excalidraw-app/build
 **/dist
 **/node_modules
+server/data
+server/test

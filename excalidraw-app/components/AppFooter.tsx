@@ -6,7 +6,7 @@ import { isExcalidrawPlusSignedUser } from "../app_constants";
 import { DebugFooter, isVisualDebuggerEnabled } from "./DebugCanvas";
 
 export const AppFooter = React.memo(
-  ({ onChange }: { onChange: () => void }) => {
+  ({ onChange, isBoard }: { onChange: () => void; isBoard?: boolean }) => {
     return (
       <Footer>
         <div
@@ -17,7 +17,9 @@ export const AppFooter = React.memo(
           }}
         >
           {isVisualDebuggerEnabled() && <DebugFooter onChange={onChange} />}
-          {isExcalidrawPlusSignedUser ? (
+          {/* self-host boards are stored readable on your server, so the
+              "end-to-end encrypted" badge would be wrong there */}
+          {isBoard ? null : isExcalidrawPlusSignedUser ? (
             <ExcalidrawPlusAppLink />
           ) : (
             <EncryptedIcon />

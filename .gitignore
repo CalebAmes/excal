@@ -26,3 +26,15 @@ coverage
 dev-dist
 html
 meta*.json
+
+# self-host server uses npm and commits its lockfile
+!server/package-lock.json
+!e2e/package-lock.json
+
+# self-host: secrets, the database, the built app, the excal script's pid and log
+.env
+server/data/
+deploy/local.env
+excalidraw-app/build
+excal.pid
+excal.log

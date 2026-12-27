@@ -115,3 +115,17 @@
     }
   }
 }
+
+// the mark heading the main menu, centered on the items' icons below it
+.excalidraw .dropdown-menu-container .AppMainMenu__brand {
+  margin: 0;
+  padding: 0.25rem 0.625rem;
+
+  .ExcalidrawLogo-icon {
+    margin-inline-start: -2px;
+  }
+
+  .ExcalidrawLogo-text {
+    margin-left: 0.5rem;
+  }
+}

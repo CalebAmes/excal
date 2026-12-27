@@ -1,0 +1,137 @@
+#!/bin/sh
+# Opens excal. The hosted one is EXCAL_URL, from the environment or deploy/local.env. Without it,
+# a plain "excal" opens the local copy.
+#
+#   excal                open the hosted one in the browser
+#   excal status         say whether the hosted one answers
+#   excal local          run a separate copy on this Mac and open it: one server process serves the
+#                        built app and the API on a local port; its boards are in server/data/excalidraw.db
+#   excal local stop     stop it
+#   excal local status   say whether it is running, and its memory
+#   excal local build    rebuild the app (done automatically when the code changed)
+set -eu
+
+ROOT=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+if [ -z "${EXCAL_URL:-}" ] && [ -f "$ROOT/deploy/local.env" ]; then . "$ROOT/deploy/local.env"; fi
+REMOTE=${EXCAL_URL:-}
+PORT=${EXCAL_PORT:-4747}
+URL="http://localhost:$PORT"
+PIDFILE="$ROOT/server/data/excal.pid"
+LOG="$ROOT/server/data/excal.log"
+BUILD="$ROOT/excalidraw-app/build/index.html"
+
+running() {
+  [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null
+}
+
+stale() {
+  [ ! -f "$BUILD" ] && return 0
+  [ -n "$(find "$ROOT/excalidraw-app" "$ROOT/packages" \
+    \( -name node_modules -o -name build -o -name dist \) -prune -o \
+    -type f -newer "$BUILD" -print 2>/dev/null | head -1)" ]
+}
+
+node_ready() {
+  # nvm's node when the shell has not loaded nvm (Node 22.18+ is needed)
+  if ! command -v node >/dev/null 2>&1 && [ -s "$HOME/.nvm/nvm.sh" ]; then
+    . "$HOME/.nvm/nvm.sh" >/dev/null
+  fi
+}
+
+build() {
+  node_ready
+  echo "Building the app (about 20 seconds)..."
+  (cd "$ROOT" && yarn --silent build:app:docker >/dev/null)
+}
+
+start() {
+  if running; then
+    return
+  fi
+  node_ready
+  if stale; then
+    build
+  fi
+  mkdir -p "$ROOT/server/data"
+  cd "$ROOT/server"
+  HOST=127.0.0.1 PORT="$PORT" STATIC_DIR="$ROOT/excalidraw-app/build" \
+    nohup node --disable-warning=ExperimentalWarning src/index.ts \
+    >"$LOG" 2>&1 </dev/null &
+  echo $! >"$PIDFILE"
+  i=0
+  until curl -sf "$URL/api/health" >/dev/null 2>&1; do
+    i=$((i + 1))
+    if [ $i -gt 50 ] || ! running; then
+      echo "Excalidraw did not start. Log: $LOG" >&2
+      exit 1
+    fi
+    sleep 0.2
+  done
+}
+
+usage() {
+  echo "usage: excal [open|status]  |  excal local [open|start|stop|status|build]" >&2
+  exit 2
+}
+
+local_mode() {
+  case "${1:-open}" in
+    open | start)
+      start
+      echo "Excalidraw (local): $URL"
+      if [ "${1:-open}" = open ]; then
+        open "$URL"
+      fi
+      ;;
+    stop)
+      if running; then
+        kill "$(cat "$PIDFILE")"
+        rm -f "$PIDFILE"
+        echo "Stopped."
+      else
+        rm -f "$PIDFILE"
+        echo "Not running."
+      fi
+      ;;
+    status)
+      if running; then
+        pid=$(cat "$PIDFILE")
+        mb=$(vmmap --summary "$pid" 2>/dev/null | awk '/Physical footprint:/ {print $3}')
+        echo "Running at $URL (pid $pid, memory ${mb:-unknown})."
+      else
+        echo "Not running."
+      fi
+      ;;
+    build)
+      build
+      if running; then
+        echo "Rebuilt. Reload the page to get it."
+      fi
+      ;;
+    *)
+      usage
+      ;;
+  esac
+}
+
+case "${1:-open}" in
+  open)
+    if [ -n "$REMOTE" ]; then open "$REMOTE"; else local_mode open; fi
+    ;;
+  status)
+    if [ -z "$REMOTE" ]; then local_mode status; exit; fi
+    if curl -sf --max-time 10 "$REMOTE/api/health" >/dev/null 2>&1; then
+      echo "Up: $REMOTE"
+    else
+      echo "Not answering: $REMOTE" >&2
+      exit 1
+    fi
+    ;;
+  local)
+    shift
+    local_mode "${1:-open}"
+    ;;
+  *)
+    usage
+    ;;
+esac

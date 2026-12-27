@@ -1,5 +1,5 @@
 import polyfill from "@excalidraw/excalidraw/polyfill";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { trackEvent } from "@excalidraw/excalidraw/analytics";
 import { getDefaultAppState } from "@excalidraw/excalidraw/appState";
 import { ErrorDialog } from "@excalidraw/excalidraw/components/ErrorDialog";
@@ -113,6 +113,7 @@ import {
 } from "@excalidraw/excalidraw/components/CommandPalette/CommandPalette";
 import {
   GithubIcon,
+  PlusIcon,
   XBrandIcon,
   DiscordIcon,
   ExcalLogo,
@@ -132,8 +133,47 @@ import DebugCanvas, {
 import { AIComponents } from "./components/AI";
 import { ExcalidrawPlusIframeExport } from "./ExcalidrawPlusIframeExport";
 import { isElementLink } from "@excalidraw/excalidraw/element/elementLink";
+import { BoardSync } from "./selfhost/BoardSync";
+import { BoardHeader } from "./selfhost/BoardHeader";
+import { BoardsDialog } from "./selfhost/BoardsDialog";
+import { ShareLinksDialog } from "./selfhost/ShareLinksDialog";
+import { NameDialog } from "./selfhost/NameDialog";
+import { connectLive } from "./selfhost/livePresence";
+import type { LivePresence } from "./selfhost/livePresence";
+import { getUserName } from "./selfhost/userName";
+import {
+  FullPageMessage,
+  Landing,
+  createAndOpenBoard,
+} from "./selfhost/Landing";
+import { getLocalDrawing } from "./selfhost/importLocal";
+import { describeError, remoteBoard } from "./selfhost/api";
+import type { BoardSource, LoadedBoard } from "./selfhost/api";
+import { boardsIcon } from "./selfhost/icons";
+import { loadBoardScene } from "./selfhost/boardScene";
+import {
+  BrowserLibraryMigrationAdapter,
+  ServerLibraryAdapter,
+} from "./selfhost/libraryAdapter";
+import {
+  COLLAB_ENABLED,
+  PLUS_LINKS_ENABLED,
+  SHARE_LINKS_ENABLED,
+  getBoardIdFromPath,
+  getShareTokenFromPath,
+  isSharePath,
+} from "./selfhost/config";
 
 polyfill();
+
+// a share link's token is a password: never send it to other sites as the
+// page a click came from
+if (isSharePath()) {
+  const meta = document.createElement("meta");
+  meta.name = "referrer";
+  meta.content = "no-referrer";
+  document.head.appendChild(meta);
+}
 
 window.EXCALIDRAW_THROTTLE_RENDER = true;
 
@@ -328,9 +368,41 @@ const initializeScene = async (opts: {
   return { scene: null, isExternalScene: false };
 };
 
-const ExcalidrawWrapper = () => {
+/**
+ * `source` set: the board is loaded from / saved to the self-host server —
+ * your own board ("/b/<id>") or one reached through a share link
+ * ("/s/<token>").
+ * `source` null: upstream behaviour (scene kept in this browser), only used
+ * for upstream share/collab links opened at "/#json=…" etc.
+ */
+const ExcalidrawWrapper = ({ source }: { source: BoardSource | null }) => {
+  const remote = useMemo(() => (source ? remoteBoard(source) : null), [source]);
+  /** truthy whenever the board lives on the server */
+  const boardId = remote?.localKey ?? null;
+  /** set only for your own boards (not for visitors on a share link) */
+  const ownBoardId = source?.kind === "board" ? source.boardId : null;
+  const [access, setAccess] = useState<LoadedBoard["access"]>(
+    source?.kind === "share" ? "view" : "owner",
+  );
+  const [shareDialogOpen, setShareDialogOpen] = useState(false);
+  const [livePresence, setLivePresence] = useState<LivePresence | null>(null);
+  const [peerCount, setPeerCount] = useState(0);
+  const [nameDialogOpen, setNameDialogOpen] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
-  const isCollabDisabled = isRunningInIframe();
+  const isCollabDisabled = isRunningInIframe() || !COLLAB_ENABLED || !!boardId;
+  const [boardSync, setBoardSync] = useState<BoardSync | null>(null);
+  const [boardLoadError, setBoardLoadError] = useState<string | null>(null);
+  const [boardsDialogOpen, setBoardsDialogOpen] = useState(false);
+  const onNewBoard = async () => {
+    try {
+      // save first, so leaving doesn't trigger the browser's "unsaved
+      // changes" prompt
+      await boardSync?.flush().catch(() => {});
+      await createAndOpenBoard();
+    } catch (error: any) {
+      setErrorMessage(describeError(error));
+    }
+  };
 
   const { editorTheme, appTheme, setAppTheme } = useHandleAppTheme();
 
@@ -367,12 +439,162 @@ const ExcalidrawWrapper = () => {
   });
   const collabError = useAtomValue(collabErrorIndicatorAtom);
 
-  useHandleLibrary({
-    excalidrawAPI,
-    adapter: LibraryIndexedDBAdapter,
-    // TODO maybe remove this in several months (shipped: 24-03-11)
-    migrationAdapter: LibraryLocalStorageMigrationAdapter,
-  });
+  useHandleLibrary(
+    // visitors on a share link keep their library in their own browser
+    ownBoardId
+      ? {
+          excalidrawAPI,
+          adapter: ServerLibraryAdapter,
+          migrationAdapter: BrowserLibraryMigrationAdapter,
+        }
+      : {
+          excalidrawAPI,
+          adapter: LibraryIndexedDBAdapter,
+          // TODO maybe remove this in several months (shipped: 24-03-11)
+          migrationAdapter: LibraryLocalStorageMigrationAdapter,
+        },
+  );
+
+  // self-host: load the board from the server and keep it in sync
+  // ---------------------------------------------------------------------------
+  useEffect(() => {
+    if (!excalidrawAPI || !remote) {
+      return;
+    }
+    let cancelled = false;
+    let sync: BoardSync | null = null;
+    let presence: LivePresence | null = null;
+
+    loadBoardScene(remote)
+      .then(({ data, scene }) => {
+        if (cancelled) {
+          return;
+        }
+        const loadedIds = new Set(
+          (scene.elements || []).map((element) => element.id),
+        );
+        setAccess(data.access);
+        sync = new BoardSync({
+          remote,
+          readOnly: data.access === "view",
+          canRename: data.access === "owner",
+          excalidrawAPI,
+          rev: data.board.rev,
+          name: data.board.name,
+          trashed: !!data.board.trashedAt,
+          shared: data.board.shareCount > 0,
+          thumbnailRev: data.board.thumbnailRev ?? null,
+          // only what Excalidraw actually loaded (see BoardSync: shapes that
+          // go missing from the scene are treated as deleted)
+          serverElements: data.elements.filter((element) =>
+            loadedIds.has(element.id),
+          ),
+          serverAppState: data.appState,
+        });
+        setBoardSync(sync);
+        document.title = `${data.board.name} | excal`;
+        initialStatePromiseRef.current.promise.resolve(scene);
+        sync.loadMissingFiles(scene.elements || []);
+        // live: instant changes, other people's cursors and names
+        presence = connectLive({
+          source: remote.source,
+          excalidrawAPI,
+          sync,
+          name: getUserName(),
+          onPeerCount: setPeerCount,
+        });
+        setLivePresence(presence);
+      })
+      .catch((error) => {
+        if (cancelled) {
+          return;
+        }
+        console.error(error);
+        setBoardLoadError(
+          error?.status === 404
+            ? remote.source.kind === "share"
+              ? "This link doesn't work any more."
+              : "This board doesn't exist (or was deleted for good)."
+            : `Couldn't load this board. ${describeError(error)}`,
+        );
+      });
+
+    const onHidden = () => {
+      if (document.hidden) {
+        sync?.flush();
+      } else {
+        sync?.pull();
+      }
+    };
+    const onFocus = () => sync?.pull();
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (sync?.hasUnsavedChanges()) {
+        sync.saveOnUnload();
+        preventUnload(event);
+      }
+    };
+    const onPageHide = () => sync?.saveOnUnload();
+
+    document.addEventListener(EVENT.VISIBILITY_CHANGE, onHidden);
+    window.addEventListener(EVENT.FOCUS, onFocus);
+    window.addEventListener(EVENT.BEFORE_UNLOAD, onBeforeUnload);
+    window.addEventListener("pagehide", onPageHide);
+    return () => {
+      cancelled = true;
+      presence?.dispose();
+      sync?.dispose();
+      document.removeEventListener(EVENT.VISIBILITY_CHANGE, onHidden);
+      window.removeEventListener(EVENT.FOCUS, onFocus);
+      window.removeEventListener(EVENT.BEFORE_UNLOAD, onBeforeUnload);
+      window.removeEventListener("pagehide", onPageHide);
+    };
+  }, [excalidrawAPI, remote]);
+
+  // once per browser session, offer to import the drawing this browser kept
+  // before it was connected to the server (the offer lives in the dialog)
+  useEffect(() => {
+    if (
+      boardSync &&
+      ownBoardId &&
+      !sessionStorage.getItem("excalidraw-selfhost-import-offered") &&
+      getLocalDrawing()
+    ) {
+      sessionStorage.setItem("excalidraw-selfhost-import-offered", "1");
+      setBoardsDialogOpen(true);
+    }
+  }, [boardSync, ownBoardId]);
+
+  useEffect(() => {
+    if (!boardSync) {
+      return;
+    }
+    let hadProblem = false;
+    return boardSync.subscribe(() => {
+      const { name, status } = boardSync.getState();
+      document.title = `${name} | excal`;
+
+      // On phones and very narrow windows the header (and its save icon) is
+      // hidden, so say it with a toast when saving stops working.
+      const hasProblem = status === "offline" || status === "error";
+      if (hasProblem !== hadProblem) {
+        hadProblem = hasProblem;
+        if (!document.querySelector(".BoardHeader")?.clientWidth) {
+          excalidrawAPI?.setToast(
+            hasProblem
+              ? {
+                  message:
+                    status === "offline"
+                      ? "Offline — changes will be saved when the server is back"
+                      : "Changes could not be saved",
+                  closable: true,
+                  duration: Infinity,
+                }
+              : { message: "Back online — everything is saved" },
+          );
+        }
+      }
+    });
+  }, [boardSync, excalidrawAPI]);
 
   const [, forceRefresh] = useState(false);
 
@@ -392,7 +614,7 @@ const ExcalidrawWrapper = () => {
   }, [excalidrawAPI]);
 
   useEffect(() => {
-    if (!excalidrawAPI || (!isCollabDisabled && !collabAPI)) {
+    if (!excalidrawAPI || (!isCollabDisabled && !collabAPI) || boardId) {
       return;
     }
 
@@ -590,9 +812,13 @@ const ExcalidrawWrapper = () => {
       );
       clearTimeout(titleTimeout);
     };
-  }, [isCollabDisabled, collabAPI, excalidrawAPI, setLangCode]);
+  }, [isCollabDisabled, collabAPI, excalidrawAPI, setLangCode, boardId]);
 
   useEffect(() => {
+    if (boardId) {
+      // handled by the board sync effect above
+      return;
+    }
     const unloadHandler = (event: BeforeUnloadEvent) => {
       LocalData.flushSave();
 
@@ -609,7 +835,7 @@ const ExcalidrawWrapper = () => {
     return () => {
       window.removeEventListener(EVENT.BEFORE_UNLOAD, unloadHandler);
     };
-  }, [excalidrawAPI]);
+  }, [excalidrawAPI, boardId]);
 
   const onChange = (
     elements: readonly OrderedExcalidrawElement[],
@@ -620,9 +846,12 @@ const ExcalidrawWrapper = () => {
       collabAPI.syncElements(elements);
     }
 
+    if (boardId) {
+      boardSync?.onChange(appState);
+    }
     // this check is redundant, but since this is a hot path, it's best
     // not to evaludate the nested expression every time
-    if (!LocalData.isSavePaused()) {
+    else if (!LocalData.isSavePaused()) {
       LocalData.save(elements, appState, files, () => {
         if (excalidrawAPI) {
           let didChange = false;
@@ -746,6 +975,19 @@ const ExcalidrawWrapper = () => {
     );
   }
 
+  if (boardLoadError) {
+    return (
+      <FullPageMessage>
+        <h1>{boardLoadError}</h1>
+        {ownBoardId ? (
+          <a href="/">Open another board</a>
+        ) : (
+          <p>Ask the person who shared it with you for a new one.</p>
+        )}
+      </FullPageMessage>
+    );
+  }
+
   const ExcalidrawPlusCommand = {
     label: "Excalidraw+",
     category: DEFAULT_CATEGORIES.links,
@@ -791,42 +1033,62 @@ const ExcalidrawWrapper = () => {
       className={clsx("excalidraw-app", {
         "is-collaborating": isCollaborating,
       })}
+      // room for that many avatars next to our header (see BoardHeader.scss)
+      data-peers={Math.min(peerCount, 3)}
+      // a view-only link: dropping a file must not load it over the board
+      // (Excalidraw's view mode blocks everything else itself)
+      onDropCapture={
+        remote && access === "view"
+          ? (event) => {
+              event.preventDefault();
+              event.stopPropagation();
+            }
+          : undefined
+      }
     >
       <Excalidraw
         excalidrawAPI={excalidrawRefCallback}
         onChange={onChange}
         initialData={initialStatePromiseRef.current.promise}
-        isCollaborating={isCollaborating}
-        onPointerUpdate={collabAPI?.onPointerUpdate}
+        // a view-only share link: look, zoom, export — but no tools
+        viewModeEnabled={access === "view" && !!remote ? true : undefined}
+        // other people on the board: shows the laser pointer tool, etc.
+        isCollaborating={isCollaborating || peerCount > 0}
+        onPointerUpdate={
+          livePresence?.onPointerUpdate ?? collabAPI?.onPointerUpdate
+        }
         UIOptions={{
           canvasActions: {
             toggleTheme: true,
             export: {
-              onExportToBackend,
-              renderCustomUI: excalidrawAPI
-                ? (elements, appState, files) => {
-                    return (
-                      <ExportToExcalidrawPlus
-                        elements={elements}
-                        appState={appState}
-                        files={files}
-                        name={excalidrawAPI.getName()}
-                        onError={(error) => {
-                          excalidrawAPI?.updateScene({
-                            appState: {
-                              errorMessage: error.message,
-                            },
-                          });
-                        }}
-                        onSuccess={() => {
-                          excalidrawAPI.updateScene({
-                            appState: { openDialog: null },
-                          });
-                        }}
-                      />
-                    );
-                  }
+              onExportToBackend: SHARE_LINKS_ENABLED
+                ? onExportToBackend
                 : undefined,
+              renderCustomUI:
+                excalidrawAPI && PLUS_LINKS_ENABLED
+                  ? (elements, appState, files) => {
+                      return (
+                        <ExportToExcalidrawPlus
+                          elements={elements}
+                          appState={appState}
+                          files={files}
+                          name={excalidrawAPI.getName()}
+                          onError={(error) => {
+                            excalidrawAPI?.updateScene({
+                              appState: {
+                                errorMessage: error.message,
+                              },
+                            });
+                          }}
+                          onSuccess={() => {
+                            excalidrawAPI.updateScene({
+                              appState: { openDialog: null },
+                            });
+                          }}
+                        />
+                      );
+                    }
+                  : undefined,
             },
           },
         }}
@@ -837,6 +1099,17 @@ const ExcalidrawWrapper = () => {
         autoFocus={true}
         theme={editorTheme}
         renderTopRightUI={(isMobile) => {
+          if (boardSync) {
+            // on phones the main menu has "All boards"; no room up here
+            return isMobile ? null : (
+              <BoardHeader
+                sync={boardSync}
+                access={access}
+                onOpenBoards={() => setBoardsDialogOpen(true)}
+                onShare={() => setShareDialogOpen(true)}
+              />
+            );
+          }
           if (isMobile || !collabAPI || isCollabDisabled) {
             return null;
           }
@@ -863,6 +1136,11 @@ const ExcalidrawWrapper = () => {
           onCollabDialogOpen={onCollabDialogOpen}
           isCollaborating={isCollaborating}
           isCollabEnabled={!isCollabDisabled}
+          isBoard={!!ownBoardId}
+          onOpenBoards={() => setBoardsDialogOpen(true)}
+          onNewBoard={onNewBoard}
+          onShare={() => setShareDialogOpen(true)}
+          onChangeName={boardId ? () => setNameDialogOpen(true) : undefined}
           theme={appTheme}
           setTheme={(theme) => setAppTheme(theme)}
           refresh={() => forceRefresh((prev) => !prev)}
@@ -870,11 +1148,36 @@ const ExcalidrawWrapper = () => {
         <AppWelcomeScreen
           onCollabDialogOpen={onCollabDialogOpen}
           isCollabEnabled={!isCollabDisabled}
+          isBoard={!!boardId}
+          access={access}
+          onOpenBoards={() => setBoardsDialogOpen(true)}
         />
+        {ownBoardId && boardsDialogOpen && (
+          <BoardsDialog
+            currentBoardId={ownBoardId}
+            boardSync={boardSync}
+            onClose={() => setBoardsDialogOpen(false)}
+          />
+        )}
+        {boardId && nameDialogOpen && (
+          <NameDialog
+            name={getUserName()}
+            onClose={() => setNameDialogOpen(false)}
+            onSave={(name) => livePresence?.setName(name)}
+          />
+        )}
+        {ownBoardId && shareDialogOpen && (
+          <ShareLinksDialog
+            boardId={ownBoardId}
+            trashed={boardSync?.getState().trashed}
+            onClose={() => setShareDialogOpen(false)}
+            onChange={(count) => boardSync?.setShared(count > 0)}
+          />
+        )}
         <OverwriteConfirmDialog>
           <OverwriteConfirmDialog.Actions.ExportToImage />
           <OverwriteConfirmDialog.Actions.SaveToDisk />
-          {excalidrawAPI && (
+          {excalidrawAPI && PLUS_LINKS_ENABLED && (
             <OverwriteConfirmDialog.Action
               title={t("overwriteConfirm.action.excalidrawPlus.title")}
               actionLabel={t("overwriteConfirm.action.excalidrawPlus.button")}
@@ -891,7 +1194,10 @@ const ExcalidrawWrapper = () => {
             </OverwriteConfirmDialog.Action>
           )}
         </OverwriteConfirmDialog>
-        <AppFooter onChange={() => excalidrawAPI?.refresh()} />
+        <AppFooter
+          onChange={() => excalidrawAPI?.refresh()}
+          isBoard={!!boardId}
+        />
         {excalidrawAPI && <AIComponents excalidrawAPI={excalidrawAPI} />}
 
         <TTDDialogTrigger />
@@ -937,8 +1243,33 @@ const ExcalidrawWrapper = () => {
         <CommandPalette
           customCommandPaletteItems={[
             {
+              label: "Share board",
+              category: DEFAULT_CATEGORIES.app,
+              predicate: !!ownBoardId,
+              icon: share,
+              keywords: ["share", "link", "invite", "public", "view", "edit"],
+              perform: () => setShareDialogOpen(true),
+            },
+            {
+              label: "Boards",
+              category: DEFAULT_CATEGORIES.app,
+              predicate: !!ownBoardId,
+              icon: boardsIcon,
+              keywords: ["boards", "open", "switch", "list", "all", "files"],
+              perform: () => setBoardsDialogOpen(true),
+            },
+            {
+              label: "New board",
+              category: DEFAULT_CATEGORIES.app,
+              predicate: !!ownBoardId,
+              icon: PlusIcon,
+              keywords: ["new", "create", "board", "blank"],
+              perform: onNewBoard,
+            },
+            {
               label: t("labels.liveCollaboration"),
               category: DEFAULT_CATEGORIES.app,
+              predicate: !isCollabDisabled,
               keywords: [
                 "team",
                 "multiplayer",
@@ -980,7 +1311,7 @@ const ExcalidrawWrapper = () => {
             {
               label: t("labels.share"),
               category: DEFAULT_CATEGORIES.app,
-              predicate: true,
+              predicate: !isCollabDisabled || SHARE_LINKS_ENABLED,
               icon: share,
               keywords: [
                 "link",
@@ -1072,7 +1403,9 @@ const ExcalidrawWrapper = () => {
                 );
               },
             },
-            ...(isExcalidrawPlusSignedUser
+            ...(!PLUS_LINKS_ENABLED
+              ? []
+              : isExcalidrawPlusSignedUser
               ? [
                   {
                     ...ExcalidrawPlusAppCommand,
@@ -1085,7 +1418,7 @@ const ExcalidrawWrapper = () => {
               label: t("overwriteConfirm.action.excalidrawPlus.button"),
               category: DEFAULT_CATEGORIES.export,
               icon: exportToPlus,
-              predicate: true,
+              predicate: PLUS_LINKS_ENABLED,
               keywords: ["plus", "export", "save", "backup"],
               perform: () => {
                 if (excalidrawAPI) {
@@ -1135,6 +1468,21 @@ const ExcalidrawWrapper = () => {
   );
 };
 
+/**
+ * What this page shows: your own board ("/b/<id>"), a board reached through
+ * a share link ("/s/<token>"), or neither. Switching boards reloads the page,
+ * so this is decided once.
+ */
+const PAGE_SOURCE: BoardSource | null = (() => {
+  const boardId = getBoardIdFromPath();
+  const token = getShareTokenFromPath();
+  return boardId
+    ? ({ kind: "board", boardId } as const)
+    : token
+    ? ({ kind: "share", token } as const)
+    : null;
+})();
+
 const ExcalidrawApp = () => {
   const isCloudExportWindow =
     window.location.pathname === "/excalidraw-plus-export";
@@ -1142,10 +1490,36 @@ const ExcalidrawApp = () => {
     return <ExcalidrawPlusIframeExport />;
   }
 
+  const source = PAGE_SOURCE;
+  // upstream share / collaboration links still open the classic editor
+  const isUpstreamLink = /^#(json|room|url)=/.test(window.location.hash);
+
+  if (!source && isSharePath()) {
+    // meant as a share link but unreadable: never fall through to the
+    // owner's pages
+    return (
+      <TopErrorBoundary>
+        <FullPageMessage>
+          <h1>This link doesn't work any more.</h1>
+          <p>Ask the person who shared it with you for a new one.</p>
+        </FullPageMessage>
+      </TopErrorBoundary>
+    );
+  }
+
+  if (!source && !isUpstreamLink) {
+    // "/" → the board you had open last (or a new one); "/new" → a new board
+    return (
+      <TopErrorBoundary>
+        <Landing forceNew={window.location.pathname === "/new"} />
+      </TopErrorBoundary>
+    );
+  }
+
   return (
     <TopErrorBoundary>
       <Provider store={appJotaiStore}>
-        <ExcalidrawWrapper />
+        <ExcalidrawWrapper source={source} />
       </Provider>
     </TopErrorBoundary>
   );

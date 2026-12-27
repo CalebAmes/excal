@@ -1,5 +1,6 @@
 import React from "react";
 import { Card } from "@excalidraw/excalidraw/components/Card";
+import { ExcalLogo } from "@excalidraw/excalidraw/components/icons";
 import { ToolButton } from "@excalidraw/excalidraw/components/ToolButton";
 import { serializeAsJSON } from "@excalidraw/excalidraw/data/json";
 import { loadFirebaseStorage, saveFilesToFirebase } from "../data/firebase";
@@ -25,7 +26,6 @@ import { uploadBytes, ref } from "firebase/storage";
 import { MIME_TYPES } from "@excalidraw/excalidraw/constants";
 import { trackEvent } from "@excalidraw/excalidraw/analytics";
 import { getFrame } from "@excalidraw/excalidraw/utils";
-import { ExcalidrawLogo } from "@excalidraw/excalidraw/components/ExcalidrawLogo";
 
 export const exportToExcalidrawPlus = async (
   elements: readonly NonDeletedExcalidrawElement[],
@@ -97,13 +97,10 @@ export const ExportToExcalidrawPlus: React.FC<{
   return (
     <Card color="primary">
       <div className="Card-icon">
-        <ExcalidrawLogo
-          style={{
-            [`--color-logo-icon` as any]: "#fff",
-            width: "2.8rem",
-            height: "2.8rem",
-          }}
-        />
+        {/* Excalidraw+'s own mark: the app's logo is this deployment's */}
+        <div style={{ color: "#fff", width: "2.8rem", height: "2.8rem" }}>
+          {ExcalLogo}
+        </div>
       </div>
       <h2>Excalidraw+</h2>
       <div className="Card-details">

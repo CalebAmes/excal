@@ -1,0 +1,293 @@
+@import "../../packages/excalidraw/css/variables.module.scss";
+
+.excalidraw {
+  .BoardHeader {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    pointer-events: all;
+    font-family: var(--ui-font);
+
+    // same surface as Excalidraw's own top-right buttons (Library, Share)
+    &__island {
+      display: flex;
+      align-items: center;
+      height: var(--lg-button-size);
+      box-sizing: border-box;
+      border-radius: var(--border-radius-lg);
+      background-color: var(--color-surface-low);
+      box-shadow: 0 0 0 1px var(--color-surface-lowest);
+      color: var(--color-on-surface);
+    }
+
+    // Tooltip wraps its child in a div
+    &__island .excalidraw-tooltip-wrapper {
+      display: flex;
+      height: 100%;
+    }
+
+    &__boards,
+    &__name {
+      display: flex;
+      align-items: center;
+      height: 100%;
+      border: 0;
+      background: transparent;
+      color: inherit;
+      font-family: inherit;
+      cursor: pointer;
+
+      &:hover {
+        background-color: var(--button-hover-bg);
+      }
+
+      &:active {
+        box-shadow: inset 0 0 0 1px var(--color-brand-active);
+      }
+    }
+
+    &__boards {
+      justify-content: center;
+      width: var(--lg-button-size);
+      padding: 0;
+      border-radius: var(--border-radius-lg) 0 0 var(--border-radius-lg);
+      border-inline-end: 1px solid var(--color-surface-lowest);
+
+      svg {
+        width: var(--lg-icon-size);
+        height: var(--lg-icon-size);
+      }
+    }
+
+    &__name {
+      display: block;
+      max-width: 14rem;
+      padding: 0 0.25rem 0 0.75rem;
+      overflow: hidden;
+      font-size: 0.875rem;
+      font-weight: 600;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      cursor: text;
+    }
+
+    &__input {
+      max-width: 14rem;
+      height: calc(100% - 0.5rem);
+      margin: 0 0.125rem 0 0.25rem;
+      padding: 0 0.4375rem;
+      box-sizing: border-box;
+      border: 1px solid var(--color-primary);
+      border-radius: var(--border-radius-md);
+      background: var(--input-bg-color);
+      color: var(--color-on-surface);
+      font-family: inherit;
+      font-size: 0.875rem;
+      font-weight: 600;
+      outline: none;
+    }
+
+    &__name--static {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      padding-inline-start: 0.75rem;
+      cursor: default;
+
+      svg {
+        flex: 0 0 auto;
+        width: 1rem;
+        height: 1rem;
+        color: var(--color-gray-60);
+      }
+
+      span {
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      &:hover {
+        background: none;
+      }
+    }
+
+    // view-only links: say so where the save indicator would be
+    &__viewonly {
+      display: flex;
+      align-items: center;
+      gap: 0.375rem;
+      height: 100%;
+      padding: 0 0.75rem 0 0.5rem;
+      color: var(--color-gray-60);
+      font-size: 0.75rem;
+      white-space: nowrap;
+
+      svg {
+        width: 1rem;
+        height: 1rem;
+      }
+    }
+
+    // same look as upstream's Share button
+    &__share {
+      display: flex;
+      align-items: center;
+      gap: 0.375rem;
+      height: var(--lg-button-size);
+      padding: 0 0.75rem;
+      border: 0;
+      border-radius: var(--border-radius-lg);
+      background-color: var(--color-primary);
+      box-shadow: 0 0 0 1px var(--color-surface-lowest);
+      color: var(--color-surface-lowest);
+      font-family: inherit;
+      font-size: 0.75rem;
+      letter-spacing: 0.4px;
+      white-space: nowrap;
+      cursor: pointer;
+
+      svg {
+        width: var(--lg-icon-size);
+        height: var(--lg-icon-size);
+      }
+
+      &:hover {
+        background-color: var(--color-primary-darker);
+      }
+
+      // a board with working links: the green upstream uses for "live"
+      &--active,
+      &--active:hover {
+        background-color: #0fb884;
+        color: #fff;
+      }
+    }
+
+    &__status {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 1.75rem;
+      height: 100%;
+      padding-inline-end: 0.25rem;
+      color: var(--color-gray-60);
+
+      svg {
+        width: 1rem;
+        height: 1rem;
+      }
+
+      &--offline,
+      &--error {
+        color: var(--color-danger);
+      }
+    }
+
+    // problems are announced just under the control, so the top row keeps
+    // its width whatever happens
+    &__notices {
+      position: absolute;
+      top: calc(100% + 0.5rem);
+      right: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 0.375rem;
+    }
+
+    &__notice {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      height: var(--lg-button-size);
+      padding: 0 0.75rem;
+      box-sizing: border-box;
+      border-radius: var(--border-radius-lg);
+      background: var(--color-warning, #fceeca);
+      color: var(--color-text-warning, #1b1b1f);
+      font-size: 0.8125rem;
+      font-weight: 600;
+      white-space: nowrap;
+
+      &--danger {
+        background: var(--color-danger-background);
+        color: var(--color-danger-color);
+      }
+
+      button {
+        padding: 0.125rem 0.5rem;
+        border: 1px solid currentColor;
+        border-radius: var(--border-radius-md);
+        background: transparent;
+        color: inherit;
+        font: inherit;
+        cursor: pointer;
+      }
+    }
+  }
+
+  // leave room for the centred toolbar on narrower screens
+  @media (max-width: 1180px) {
+    .BoardHeader__name {
+      max-width: 8rem;
+    }
+
+    .BoardHeader__share {
+      width: var(--lg-button-size);
+      padding: 0;
+      justify-content: center;
+    }
+
+    .BoardHeader__share-label {
+      display: none;
+    }
+  }
+
+  // very narrow: no room next to the toolbar at all. Boards is in the main
+  // menu; problems are announced as a toast instead (see App.tsx)
+  @media (max-width: 860px) {
+    .BoardHeader {
+      display: none;
+    }
+  }
+
+  // no room for the Share button any more (it's also in the main menu)
+  @media (max-width: 920px) {
+    .BoardHeader__share-slot {
+      display: none;
+    }
+  }
+
+  // narrow desktop windows: boards button + save icon only (the name is in
+  // the browser tab and the Boards dialog)
+  @media (max-width: 1000px) {
+    .BoardHeader__name,
+    .BoardHeader__input {
+      display: none;
+    }
+
+    .BoardHeader__status {
+      padding-inline: 0.125rem 0.25rem;
+    }
+
+    // visitors on a share link have nothing else there: keep the name
+    .BoardHeader__island--visitor .BoardHeader__name {
+      display: flex;
+    }
+  }
+}
+
+// Excalidraw shows the avatars of the other people on the board left of our
+// header, fitting as many as the space it gets (about 38px each, one slot
+// kept for "+N"). Our header is wider than upstream's buttons, so reserve
+// room for them explicitly, or a single person would show up as "+1".
+.excalidraw-app[data-peers="1"] .excalidraw .UserList__wrapper {
+  min-width: 76px;
+}
+.excalidraw-app[data-peers="2"] .excalidraw .UserList__wrapper {
+  min-width: 114px;
+}
+.excalidraw-app[data-peers="3"] .excalidraw .UserList__wrapper {
+  min-width: 152px;
+}

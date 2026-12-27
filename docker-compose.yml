@@ -1,25 +1,25 @@
-version: "3.8"
-
+# Self-hosted Excalidraw (web app + board API + SQLite database).
+#
+#   docker compose up -d --build
+#   open http://localhost:8080
+#
+# Settings can go in a .env file next to this one:
+#   EXCALIDRAW_PORT=8080            port on the host
+#   API_TOKEN=<long random string>  password for the app and the API
+#                                   (strongly recommended unless only you can
+#                                   reach the machine)
 services:
   excalidraw:
-    build:
-      context: .
-      args:
-        - NODE_ENV=development
-    container_name: excalidraw
+    build: .
+    image: excalidraw-selfhost
+    restart: unless-stopped
     ports:
-      - "3000:80"
-    restart: on-failure
-    stdin_open: true
-    healthcheck:
-      disable: true
+      - "${EXCALIDRAW_PORT:-8080}:3001"
     environment:
-      - NODE_ENV=development
+      API_TOKEN: ${API_TOKEN:-}
     volumes:
-      - ./:/opt/node_app/app:delegated
-      - ./package.json:/opt/node_app/package.json
-      - ./yarn.lock:/opt/node_app/yarn.lock
-      - notused:/opt/node_app/app/node_modules
+      # the database lives here: /data/excalidraw.db (+ -wal/-shm files)
+      - excalidraw-data:/data
 
 volumes:
-  notused:
+  excalidraw-data:

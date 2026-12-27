@@ -1,0 +1,82 @@
+// pages shown instead of the editor (loading, errors). They render outside
+// the .excalidraw container, so Excalidraw's CSS variables aren't available.
+.selfhost-full-page {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  height: 100%;
+  padding: 2rem;
+  box-sizing: border-box;
+  background: #fff;
+  color: #1b1b1f;
+  font-family: Assistant, system-ui, -apple-system, "Segoe UI", sans-serif;
+  text-align: center;
+
+  // the mark's blue (packages/excalidraw/components/brandMark.ts)
+  --accent: #245fc4;
+  --accent-hover: #1d4fa6;
+  --accent-fg: #fff;
+
+  // index.html puts "dark" on <html> from the theme chosen in the app (or
+  // the system's, if none was chosen) before anything renders
+  html.dark & {
+    background: #121212;
+    color: #e3e3e8;
+    --accent: #7aa2f7;
+    --accent-hover: #93b4f8;
+    --accent-fg: #17171b;
+  }
+
+  h1 {
+    margin: 0;
+    font-size: 1.25rem;
+    font-weight: 700;
+  }
+
+  p {
+    margin: 0;
+    opacity: 0.7;
+  }
+
+  a,
+  button {
+    margin-top: 0.5rem;
+    padding: 0.625rem 1rem;
+    border: 0;
+    border-radius: 0.5rem;
+    background: var(--accent);
+    color: var(--accent-fg);
+    font: inherit;
+    font-weight: 600;
+    text-decoration: none;
+    cursor: pointer;
+
+    &:hover {
+      background: var(--accent-hover);
+    }
+  }
+
+  // the app icon, while "/" finds the board to open
+  &__mark {
+    width: 3.5rem;
+    height: 3.5rem;
+    margin-bottom: 0.5rem;
+  }
+
+  // Spinner.scss styles it only inside .excalidraw; its keyframes are global
+  .Spinner {
+    display: flex;
+
+    svg {
+      animation: rotate 1.6s linear infinite;
+    }
+
+    circle {
+      stroke: var(--accent);
+      stroke-linecap: round;
+      animation: dash 1.6s linear infinite;
+    }
+  }
+}
